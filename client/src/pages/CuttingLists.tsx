@@ -33,16 +33,26 @@ interface CuttingListSummary {
 export default function CuttingLists() {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>("");
+  const [filterProject, setFilterProject] = useState<string>("all");
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<CuttingListSummary | null>(null);
   const [isParsingFile, setIsParsingFile] = useState(false);
 
+  const utils = trpc.useUtils();
   const { data: projects } = trpc.projects.list.useQuery();
-  const { data: cuttingLists } = trpc.cuttingLists.listByProject.useQuery(
-    { projectId: selectedProject ? parseInt(selectedProject) : 0 },
-    { enabled: !!selectedProject }
+  const { data: allCuttingLists, isLoading } = trpc.cuttingLists.listAll.useQuery();
+  const { data: projectCuttingLists } = trpc.cuttingLists.listByProject.useQuery(
+    { projectId: filterProject !== "all" ? parseInt(filterProject) : 0 },
+    { enabled: filterProject !== "all" }
   );
-  const createCuttingList = trpc.cuttingLists.create.useMutation();
+  const createCuttingList = trpc.cuttingLists.create.useMutation({
+    onSuccess: () => {
+      utils.cuttingLists.listAll.invalidate();
+      utils.cuttingLists.listByProject.invalidate();
+    },
+  });
+
+  const displayedLists = filterProject === "all" ? allCuttingLists : projectCuttingLists;
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -68,7 +78,7 @@ export default function CuttingLists() {
       const summary = await parseExcelFile(file);
       setParsedData(summary);
       toast.success("File parsed successfully");
-    } catch (error) {
+    } catch {
       toast.error("Failed to parse file. Please check the format.");
       setUploadedFile(null);
       setParsedData(null);
@@ -78,17 +88,15 @@ export default function CuttingLists() {
   };
 
   const parseExcelFile = async (file: File): Promise<CuttingListSummary> => {
-    // This is a simplified parser. In production, you'd use a library like xlsx
-    // For now, we'll return mock data based on file analysis
+    // Read file as text for CSV or show basic info for Excel
+    const text = await file.text();
+    const lines = text.split("\n").filter(line => line.trim());
+    const totalSheets = Math.max(lines.length - 1, 0); // Exclude header row
+
     return {
-      totalSheets: 150,
-      machineBreakdown: {
-        CNC1: 45,
-        CNC2: 35,
-        Beamsaw: 40,
-        Edgebanding: 30,
-      },
-      elevations: ["Elevation A", "Elevation B", "Elevation C", "Elevation D"],
+      totalSheets: totalSheets > 0 ? totalSheets : 0,
+      machineBreakdown: {},
+      elevations: [],
     };
   };
 
@@ -118,7 +126,7 @@ export default function CuttingLists() {
       setUploadedFile(null);
       setParsedData(null);
       setSelectedProject("");
-    } catch (error) {
+    } catch {
       toast.error("Failed to upload cutting list");
     }
   };
@@ -250,45 +258,71 @@ export default function CuttingLists() {
         </Dialog>
       </div>
 
-      <div>
-        <h2 className="text-xl font-semibold mb-4">Recent Cutting Lists</h2>
-        {cuttingLists && cuttingLists.length > 0 ? (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Project</TableHead>
-                  <TableHead>File Name</TableHead>
-                  <TableHead>Total Sheets</TableHead>
-                  <TableHead>Uploaded By</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {cuttingLists?.map((list: any) => (
-                  <TableRow key={list.id}>
-                    <TableCell className="font-medium">{list.fileName}</TableCell>
-                    <TableCell>{list.fileName}</TableCell>
-                    <TableCell>{list.totalSheets}</TableCell>
-                    <TableCell>{list.uploadedBy}</TableCell>
-                    <TableCell>{new Date(list.createdAt).toLocaleDateString()}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline">Active</Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Cutting Lists</CardTitle>
+              <CardDescription>All uploaded cutting lists</CardDescription>
+            </div>
+            <div className="w-48">
+              <Select value={filterProject} onValueChange={setFilterProject}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Filter by project" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Projects</SelectItem>
+                  {projects?.map((project) => (
+                    <SelectItem key={project.id} value={project.id.toString()}>
+                      {project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-        ) : (
-          <Card>
-            <CardContent className="py-8 text-center text-gray-500">
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="animate-spin" size={24} />
+            </div>
+          ) : displayedLists && displayedLists.length > 0 ? (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Project</TableHead>
+                    <TableHead>File Name</TableHead>
+                    <TableHead>Total Sheets</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {displayedLists.map((list) => (
+                    <TableRow key={list.id}>
+                      <TableCell className="font-medium">
+                        {"projectName" in list ? String(list.projectName) : "Project #" + list.projectId}
+                      </TableCell>
+                      <TableCell>{list.fileName}</TableCell>
+                      <TableCell>{list.totalSheets}</TableCell>
+                      <TableCell>{new Date(list.createdAt).toLocaleDateString()}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline">Active</Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          ) : (
+            <div className="text-center py-8 text-gray-500">
               No cutting lists uploaded yet. Start by uploading your first cutting list.
-            </CardContent>
-          </Card>
-        )}
-      </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

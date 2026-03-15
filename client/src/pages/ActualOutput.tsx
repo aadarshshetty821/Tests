@@ -22,7 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Loader2 } from "lucide-react";
+import { Plus, Loader2, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
 interface OutputDetail {
@@ -37,6 +37,7 @@ interface OutputDetail {
 export default function ActualOutput() {
   const [isOpen, setIsOpen] = useState(false);
   const [outputDate, setOutputDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [viewDate, setViewDate] = useState<string>(new Date().toISOString().split("T")[0]);
   const [uploadMethod, setUploadMethod] = useState<"file_upload" | "manual_entry">("manual_entry");
   const [outputDetails, setOutputDetails] = useState<OutputDetail[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>("");
@@ -44,14 +45,39 @@ export default function ActualOutput() {
   const [actualSheets, setActualSheets] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
 
+  const utils = trpc.useUtils();
   const { data: projects } = trpc.projects.list.useQuery();
-  const { data: machines } = trpc.machines.list.useQuery();
-  const { data: existingOutput } = trpc.actualOutputs.getByDate.useQuery(
-    { date: new Date(outputDate) },
-    { enabled: !!outputDate }
+  const { data: machinesList } = trpc.machines.list.useQuery();
+  const { data: existingOutput, isLoading: isLoadingOutput } = trpc.actualOutputs.getByDate.useQuery(
+    { date: new Date(viewDate) },
+    { enabled: !!viewDate }
+  );
+  const { data: outputDetailsList, isLoading: isLoadingDetails } = trpc.actualOutputs.getDetails.useQuery(
+    { outputId: existingOutput?.id ?? 0 },
+    { enabled: !!existingOutput?.id }
+  );
+  const { data: dailyReport } = trpc.dashboard.dailyReport.useQuery(
+    { date: new Date(viewDate) },
+    { enabled: !!viewDate }
   );
 
-  const createOutput = trpc.actualOutputs.create.useMutation();
+  const createOutput = trpc.actualOutputs.create.useMutation({
+    onSuccess: () => {
+      utils.actualOutputs.getByDate.invalidate();
+      utils.actualOutputs.getDetails.invalidate();
+      utils.dashboard.dailyReport.invalidate();
+    },
+  });
+
+  const navigateDate = (direction: "prev" | "next") => {
+    const current = new Date(viewDate);
+    current.setDate(current.getDate() + (direction === "next" ? 1 : -1));
+    setViewDate(current.toISOString().split("T")[0]);
+  };
+
+  const goToToday = () => {
+    setViewDate(new Date().toISOString().split("T")[0]);
+  };
 
   const handleAddDetail = () => {
     if (!selectedProject || !selectedMachine || !actualSheets) {
@@ -60,7 +86,7 @@ export default function ActualOutput() {
     }
 
     const project = projects?.find((p) => p.id === parseInt(selectedProject));
-    const machine = machines?.find((m) => m.id === parseInt(selectedMachine));
+    const machine = machinesList?.find((m) => m.id === parseInt(selectedMachine));
 
     if (!project || !machine) {
       toast.error("Invalid project or machine");
@@ -119,7 +145,8 @@ export default function ActualOutput() {
       toast.success("Actual output recorded successfully");
       setOutputDetails([]);
       setIsOpen(false);
-    } catch (error) {
+      setViewDate(outputDate);
+    } catch {
       toast.error("Failed to record actual output");
     }
   };
@@ -157,7 +184,7 @@ export default function ActualOutput() {
                 </div>
                 <div>
                   <Label htmlFor="method">Upload Method</Label>
-                  <Select value={uploadMethod} onValueChange={(value: any) => setUploadMethod(value)}>
+                  <Select value={uploadMethod} onValueChange={(value: "file_upload" | "manual_entry") => setUploadMethod(value)}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -168,12 +195,6 @@ export default function ActualOutput() {
                   </Select>
                 </div>
               </div>
-
-              {existingOutput && (
-                <div className="bg-yellow-50 p-3 rounded text-sm">
-                  <strong>Note:</strong> Output already exists for this date. Updating will replace it.
-                </div>
-              )}
 
               <div className="space-y-3 border-t pt-4">
                 <h3 className="font-semibold">Add Production Output</h3>
@@ -200,7 +221,7 @@ export default function ActualOutput() {
                         <SelectValue placeholder="Select machine" />
                       </SelectTrigger>
                       <SelectContent>
-                        {machines?.map((machine) => (
+                        {machinesList?.map((machine) => (
                           <SelectItem key={machine.id} value={machine.id.toString()}>
                             {machine.name}
                           </SelectItem>
@@ -287,27 +308,182 @@ export default function ActualOutput() {
         </Dialog>
       </div>
 
+      {/* Date Navigation */}
+      <Card>
+        <CardContent className="py-4">
+          <div className="flex items-center justify-between">
+            <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
+              <ChevronLeft size={16} className="mr-1" />
+              Previous Day
+            </Button>
+            <div className="flex items-center gap-3">
+              <Calendar size={20} className="text-gray-500" />
+              <span className="text-lg font-semibold">
+                {new Date(viewDate + "T00:00:00").toLocaleDateString("en-US", {
+                  weekday: "long",
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })}
+              </span>
+              {viewDate === new Date().toISOString().split("T")[0] && (
+                <Badge className="bg-green-100 text-green-800">Today</Badge>
+              )}
+            </div>
+            <div className="flex gap-2">
+              {viewDate !== new Date().toISOString().split("T")[0] && (
+                <Button variant="outline" size="sm" onClick={goToToday}>
+                  Today
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
+                Next Day
+                <ChevronRight size={16} className="ml-1" />
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Output Details */}
       <Card>
         <CardHeader>
-          <CardTitle>Today's Output Status</CardTitle>
-          <CardDescription>Production output for today</CardDescription>
+          <CardTitle>Actual Output</CardTitle>
+          <CardDescription>
+            {existingOutput
+              ? "Output recorded via " + existingOutput.uploadMethod.replace(/_/g, " ")
+              : "No output recorded for this date"}
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          {existingOutput ? (
+          {isLoadingOutput || isLoadingDetails ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="animate-spin" size={24} />
+            </div>
+          ) : existingOutput && outputDetailsList && outputDetailsList.length > 0 ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold">{new Date(existingOutput.outputDate).toLocaleDateString()}</span>
-                <Badge>{existingOutput.uploadMethod.replace(/_/g, " ")}</Badge>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Project</TableHead>
+                      <TableHead>Machine</TableHead>
+                      <TableHead className="text-right">Actual Sheets</TableHead>
+                      <TableHead>Notes</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {outputDetailsList.map((detail) => (
+                      <TableRow key={detail.id}>
+                        <TableCell className="font-medium">
+                          {"projectName" in detail ? String(detail.projectName) : "Project #" + detail.projectId}
+                        </TableCell>
+                        <TableCell>
+                          {"machineName" in detail ? String(detail.machineName) : "Machine #" + detail.machineId}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold">
+                          {detail.actualSheets}
+                        </TableCell>
+                        <TableCell className="text-sm text-gray-600">
+                          {detail.notes || "-"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-              <p className="text-gray-500">Output details loading...</p>
+              <div className="bg-blue-50 p-3 rounded text-sm flex justify-between items-center">
+                <strong>Total Actual Sheets</strong>
+                <strong className="text-lg">
+                  {outputDetailsList.reduce((sum, d) => sum + d.actualSheets, 0)}
+                </strong>
+              </div>
+            </div>
+          ) : existingOutput ? (
+            <div className="text-center py-8">
+              <p className="text-gray-500">Output exists but has no details.</p>
             </div>
           ) : (
             <div className="text-center py-8">
-              <p className="text-gray-500">No output recorded for today yet</p>
+              <p className="text-gray-500 mb-4">No output recorded for this date.</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setOutputDate(viewDate);
+                  setIsOpen(true);
+                }}
+              >
+                <Plus size={16} className="mr-2" />
+                Record Output for This Date
+              </Button>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {/* Daily Comparison */}
+      {dailyReport && dailyReport.comparison.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Plan vs Actual Comparison</CardTitle>
+            <CardDescription>
+              Overall Achievement: {dailyReport.summary.overallAchievement}%
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-4 mb-4">
+                <div className="bg-blue-50 p-3 rounded text-center">
+                  <p className="text-sm text-gray-600">Target</p>
+                  <p className="text-xl font-bold">{dailyReport.summary.totalTarget}</p>
+                </div>
+                <div className="bg-green-50 p-3 rounded text-center">
+                  <p className="text-sm text-gray-600">Actual</p>
+                  <p className="text-xl font-bold">{dailyReport.summary.totalActual}</p>
+                </div>
+                <div className={"p-3 rounded text-center " + (dailyReport.summary.variance >= 0 ? "bg-green-50" : "bg-red-50")}>
+                  <p className="text-sm text-gray-600">Variance</p>
+                  <p className={"text-xl font-bold " + (dailyReport.summary.variance >= 0 ? "text-green-700" : "text-red-700")}>
+                    {dailyReport.summary.variance >= 0 ? "+" : ""}{dailyReport.summary.variance}
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Project</TableHead>
+                      <TableHead>Machine</TableHead>
+                      <TableHead className="text-right">Target</TableHead>
+                      <TableHead className="text-right">Actual</TableHead>
+                      <TableHead className="text-right">Variance</TableHead>
+                      <TableHead className="text-right">Achievement</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {dailyReport.comparison.map((row, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell className="font-medium">{row.projectName}</TableCell>
+                        <TableCell>{row.machineName}</TableCell>
+                        <TableCell className="text-right">{row.targetSheets}</TableCell>
+                        <TableCell className="text-right">{row.actualSheets}</TableCell>
+                        <TableCell className={"text-right font-semibold " + (row.variance >= 0 ? "text-green-700" : "text-red-700")}>
+                          {row.variance >= 0 ? "+" : ""}{row.variance}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Badge className={row.achievement >= 100 ? "bg-green-100 text-green-800" : row.achievement >= 75 ? "bg-yellow-100 text-yellow-800" : "bg-red-100 text-red-800"}>
+                            {row.achievement}%
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

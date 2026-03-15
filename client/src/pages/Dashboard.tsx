@@ -1,11 +1,13 @@
-import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
-import { Loader2, TrendingUp, TrendingDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { Loader2, TrendingUp, TrendingDown, FileText } from "lucide-react";
+import { useLocation } from "wouter";
 
 export default function Dashboard() {
+  const [, setLocation] = useLocation();
   const { data: projectsProgress, isLoading: isLoadingProgress } = trpc.dashboard.allProjectsProgress.useQuery();
   const { data: machineUtilization, isLoading: isLoadingMachines } = trpc.dashboard.machineUtilization.useQuery(
     {
@@ -13,8 +15,9 @@ export default function Dashboard() {
       endDate: new Date(),
     }
   );
-
-  const COLORS = ["#3b82f6", "#8b5cf6", "#ec4899", "#f59e0b", "#10b981"];
+  const { data: todayReport } = trpc.dashboard.dailyReport.useQuery(
+    { date: new Date() }
+  );
 
   const getCompletionColor = (percentage: number) => {
     if (percentage >= 100) return "bg-green-100 text-green-800";
@@ -212,6 +215,56 @@ export default function Dashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Today's Daily Report Summary */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Today's Production Summary</CardTitle>
+              <CardDescription>
+                {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+              </CardDescription>
+            </div>
+            <Button variant="outline" onClick={() => setLocation("/daily-report")} className="gap-2">
+              <FileText size={16} />
+              View Full Report
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {todayReport ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-4">
+                <div className="bg-blue-50 p-4 rounded-lg text-center">
+                  <p className="text-sm text-gray-600">Target</p>
+                  <p className="text-2xl font-bold text-blue-700">{todayReport.summary.totalTarget}</p>
+                  <p className="text-xs text-gray-500">sheets</p>
+                </div>
+                <div className="bg-green-50 p-4 rounded-lg text-center">
+                  <p className="text-sm text-gray-600">Actual</p>
+                  <p className="text-2xl font-bold text-green-700">{todayReport.summary.totalActual}</p>
+                  <p className="text-xs text-gray-500">sheets</p>
+                </div>
+                <div className={"p-4 rounded-lg text-center " + (todayReport.summary.overallAchievement >= 100 ? "bg-green-50" : todayReport.summary.overallAchievement >= 75 ? "bg-yellow-50" : "bg-red-50")}>
+                  <p className="text-sm text-gray-600">Achievement</p>
+                  <p className={"text-2xl font-bold " + (todayReport.summary.overallAchievement >= 100 ? "text-green-700" : todayReport.summary.overallAchievement >= 75 ? "text-yellow-700" : "text-red-700")}>
+                    {todayReport.summary.overallAchievement}%
+                  </p>
+                  <p className="text-xs text-gray-500">overall</p>
+                </div>
+              </div>
+              {todayReport.summary.totalTarget === 0 && todayReport.summary.totalActual === 0 && (
+                <p className="text-center text-gray-500 text-sm">No production plan or output recorded for today.</p>
+              )}
+            </div>
+          ) : (
+            <div className="text-center py-4 text-gray-500">
+              Unable to load today's report.
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

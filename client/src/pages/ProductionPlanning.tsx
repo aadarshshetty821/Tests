@@ -21,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Loader2, Calendar } from "lucide-react";
+import { Plus, Loader2, Calendar, ChevronLeft, ChevronRight, Trash2, CheckCircle, Play } from "lucide-react";
 import { toast } from "sonner";
 
 interface PlanDetail {
@@ -35,19 +35,51 @@ interface PlanDetail {
 export default function ProductionPlanning() {
   const [isOpen, setIsOpen] = useState(false);
   const [planDate, setPlanDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [viewDate, setViewDate] = useState<string>(new Date().toISOString().split("T")[0]);
   const [planDetails, setPlanDetails] = useState<PlanDetail[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>("");
   const [selectedMachine, setSelectedMachine] = useState<string>("");
   const [targetSheets, setTargetSheets] = useState<string>("");
 
+  const utils = trpc.useUtils();
   const { data: projects } = trpc.projects.list.useQuery();
-  const { data: machines } = trpc.machines.list.useQuery();
-  const { data: existingPlan } = trpc.productionPlans.getByDate.useQuery(
-    { date: new Date(planDate) },
-    { enabled: !!planDate }
+  const { data: machinesList } = trpc.machines.list.useQuery();
+  const { data: existingPlan, isLoading: isLoadingPlan } = trpc.productionPlans.getByDate.useQuery(
+    { date: new Date(viewDate) },
+    { enabled: !!viewDate }
+  );
+  const { data: planDetailsList, isLoading: isLoadingDetails } = trpc.productionPlans.getDetails.useQuery(
+    { planId: existingPlan?.id ?? 0 },
+    { enabled: !!existingPlan?.id }
   );
 
-  const createPlan = trpc.productionPlans.create.useMutation();
+  const createPlan = trpc.productionPlans.create.useMutation({
+    onSuccess: () => {
+      utils.productionPlans.getByDate.invalidate();
+      utils.productionPlans.getDetails.invalidate();
+    },
+  });
+  const updateStatus = trpc.productionPlans.updateStatus.useMutation({
+    onSuccess: () => {
+      utils.productionPlans.getByDate.invalidate();
+    },
+  });
+  const deletePlanMutation = trpc.productionPlans.deletePlan.useMutation({
+    onSuccess: () => {
+      utils.productionPlans.getByDate.invalidate();
+      utils.productionPlans.getDetails.invalidate();
+    },
+  });
+
+  const navigateDate = (direction: "prev" | "next") => {
+    const current = new Date(viewDate);
+    current.setDate(current.getDate() + (direction === "next" ? 1 : -1));
+    setViewDate(current.toISOString().split("T")[0]);
+  };
+
+  const goToToday = () => {
+    setViewDate(new Date().toISOString().split("T")[0]);
+  };
 
   const handleAddDetail = () => {
     if (!selectedProject || !selectedMachine || !targetSheets) {
@@ -56,14 +88,13 @@ export default function ProductionPlanning() {
     }
 
     const project = projects?.find((p) => p.id === parseInt(selectedProject));
-    const machine = machines?.find((m) => m.id === parseInt(selectedMachine));
+    const machine = machinesList?.find((m) => m.id === parseInt(selectedMachine));
 
     if (!project || !machine) {
       toast.error("Invalid project or machine");
       return;
     }
 
-    // Check if already added
     if (
       planDetails.some(
         (d) => d.projectId === parseInt(selectedProject) && d.machineId === parseInt(selectedMachine)
@@ -112,12 +143,54 @@ export default function ProductionPlanning() {
       toast.success("Production plan created successfully");
       setPlanDetails([]);
       setIsOpen(false);
-    } catch (error) {
+      setViewDate(planDate);
+    } catch {
       toast.error("Failed to create production plan");
     }
   };
 
+  const handleActivatePlan = async () => {
+    if (!existingPlan) return;
+    try {
+      await updateStatus.mutateAsync({ planId: existingPlan.id, status: "active" });
+      toast.success("Plan activated");
+    } catch {
+      toast.error("Failed to activate plan");
+    }
+  };
+
+  const handleCompletePlan = async () => {
+    if (!existingPlan) return;
+    try {
+      await updateStatus.mutateAsync({ planId: existingPlan.id, status: "completed" });
+      toast.success("Plan marked as completed");
+    } catch {
+      toast.error("Failed to complete plan");
+    }
+  };
+
+  const handleDeletePlan = async () => {
+    if (!existingPlan) return;
+    try {
+      await deletePlanMutation.mutateAsync({ planId: existingPlan.id });
+      toast.success("Plan deleted");
+    } catch {
+      toast.error("Failed to delete plan");
+    }
+  };
+
   const totalTargetSheets = planDetails.reduce((sum, d) => sum + d.targetSheets, 0);
+  const isToday = viewDate === new Date().toISOString().split("T")[0];
+
+  const getStatusBadge = (status: string) => {
+    const styles: Record<string, string> = {
+      draft: "bg-gray-100 text-gray-800",
+      active: "bg-blue-100 text-blue-800",
+      completed: "bg-green-100 text-green-800",
+      cancelled: "bg-red-100 text-red-800",
+    };
+    return styles[status] || "bg-gray-100 text-gray-800";
+  };
 
   return (
     <div className="space-y-6">
@@ -148,12 +221,6 @@ export default function ProductionPlanning() {
                 />
               </div>
 
-              {existingPlan && (
-                <div className="bg-yellow-50 p-3 rounded text-sm">
-                  <strong>Note:</strong> A plan already exists for this date. Creating a new one will replace it.
-                </div>
-              )}
-
               <div className="space-y-3 border-t pt-4">
                 <h3 className="font-semibold">Add Production Targets</h3>
                 <div className="grid grid-cols-3 gap-3">
@@ -179,7 +246,7 @@ export default function ProductionPlanning() {
                         <SelectValue placeholder="Select machine" />
                       </SelectTrigger>
                       <SelectContent>
-                        {machines?.map((machine) => (
+                        {machinesList?.map((machine) => (
                           <SelectItem key={machine.id} value={machine.id.toString()}>
                             {machine.name}
                           </SelectItem>
@@ -255,25 +322,154 @@ export default function ProductionPlanning() {
         </Dialog>
       </div>
 
+      {/* Date Navigation */}
+      <Card>
+        <CardContent className="py-4">
+          <div className="flex items-center justify-between">
+            <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
+              <ChevronLeft size={16} className="mr-1" />
+              Previous Day
+            </Button>
+            <div className="flex items-center gap-3">
+              <Calendar size={20} className="text-gray-500" />
+              <span className="text-lg font-semibold">
+                {new Date(viewDate + "T00:00:00").toLocaleDateString("en-US", {
+                  weekday: "long",
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })}
+              </span>
+              {isToday && <Badge className="bg-green-100 text-green-800">Today</Badge>}
+            </div>
+            <div className="flex gap-2">
+              {!isToday && (
+                <Button variant="outline" size="sm" onClick={goToToday}>
+                  Today
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
+                Next Day
+                <ChevronRight size={16} className="ml-1" />
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Plan Details */}
       <Card>
         <CardHeader>
-          <CardTitle>Today's Plan</CardTitle>
-          <CardDescription>Production targets for today</CardDescription>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Production Plan</CardTitle>
+              <CardDescription>
+                {existingPlan
+                  ? "Plan #" + existingPlan.id + " - Created " + new Date(existingPlan.createdAt).toLocaleDateString()
+                  : "No plan for this date"}
+              </CardDescription>
+            </div>
+            {existingPlan && (
+              <div className="flex items-center gap-2">
+                <Badge className={getStatusBadge(existingPlan.status)}>
+                  {existingPlan.status.charAt(0).toUpperCase() + existingPlan.status.slice(1)}
+                </Badge>
+                {existingPlan.status === "draft" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleActivatePlan}
+                    disabled={updateStatus.isPending}
+                    className="gap-1"
+                  >
+                    <Play size={14} />
+                    Activate
+                  </Button>
+                )}
+                {existingPlan.status === "active" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleCompletePlan}
+                    disabled={updateStatus.isPending}
+                    className="gap-1"
+                  >
+                    <CheckCircle size={14} />
+                    Complete
+                  </Button>
+                )}
+                {(existingPlan.status === "draft" || existingPlan.status === "cancelled") && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={handleDeletePlan}
+                    disabled={deletePlanMutation.isPending}
+                    className="text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
-          {existingPlan ? (
+          {isLoadingPlan || isLoadingDetails ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="animate-spin" size={24} />
+            </div>
+          ) : existingPlan && planDetailsList && planDetailsList.length > 0 ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <Calendar size={20} />
-                <span className="font-semibold">{new Date(existingPlan.planDate).toLocaleDateString()}</span>
-                <Badge>{existingPlan.status}</Badge>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Project</TableHead>
+                      <TableHead>Machine</TableHead>
+                      <TableHead className="text-right">Target Sheets</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {planDetailsList.map((detail) => (
+                      <TableRow key={detail.id}>
+                        <TableCell className="font-medium">
+                          {"projectName" in detail ? String(detail.projectName) : "Project #" + detail.projectId}
+                        </TableCell>
+                        <TableCell>
+                          {"machineName" in detail ? String(detail.machineName) : "Machine #" + detail.machineId}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold">
+                          {detail.targetSheets}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-              {/* Plan details will be shown here */}
-              <p className="text-gray-500">Plan details loading...</p>
+              <div className="bg-blue-50 p-3 rounded text-sm flex justify-between items-center">
+                <strong>Total Target Sheets</strong>
+                <strong className="text-lg">
+                  {planDetailsList.reduce((sum, d) => sum + d.targetSheets, 0)}
+                </strong>
+              </div>
+            </div>
+          ) : existingPlan ? (
+            <div className="text-center py-8">
+              <p className="text-gray-500">Plan exists but has no details.</p>
             </div>
           ) : (
             <div className="text-center py-8">
-              <p className="text-gray-500">No production plan for today. Create one to get started!</p>
+              <p className="text-gray-500 mb-4">No production plan for this date.</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setPlanDate(viewDate);
+                  setIsOpen(true);
+                }}
+              >
+                <Plus size={16} className="mr-2" />
+                Create Plan for This Date
+              </Button>
             </div>
           )}
         </CardContent>

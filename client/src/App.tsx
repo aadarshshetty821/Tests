@@ -10,6 +10,8 @@ import Projects from "./pages/Projects";
 import CuttingLists from "./pages/CuttingLists";
 import ProductionPlanning from "./pages/ProductionPlanning";
 import ActualOutput from "./pages/ActualOutput";
+import Machines from "./pages/Machines";
+import DailyReport from "./pages/DailyReport";
 
 function DashboardContent() {
   return (
@@ -19,6 +21,8 @@ function DashboardContent() {
       <Route path={"/cutting-lists"} component={CuttingLists} />
       <Route path={"/production-planning"} component={ProductionPlanning} />
       <Route path={"/actual-output"} component={ActualOutput} />
+      <Route path={"/machines"} component={Machines} />
+      <Route path={"/daily-report"} component={DailyReport} />
       <Route component={NotFound} />
     </Switch>
   );
