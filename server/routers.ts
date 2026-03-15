@@ -14,6 +14,9 @@ import {
   getActualOutputByDate,
   getActualOutputDetailsByOutputId,
   getProjectProgressByProjectId,
+  getAllCuttingLists,
+  getAllProductionPlans,
+  getAllActualOutputs,
 } from "./db";
 import { getDb } from "./db";
 import {
@@ -102,8 +105,9 @@ export const appRouter = router({
       .input(
         z.object({
           id: z.number(),
-          name: z.string().optional(),
+          name: z.string().min(1).optional(),
           description: z.string().optional(),
+          type: z.enum(["kitchen", "wardrobe", "loose_furniture"]).optional(),
           status: z.enum(["planning", "in_progress", "completed", "on_hold"]).optional(),
         })
       )
@@ -111,12 +115,16 @@ export const appRouter = router({
         const db = await getDb();
         if (!db) throw new Error("Database not available");
 
-        const updateData: Record<string, any> = {};
-        if (input.name) updateData.name = input.name;
-        if (input.description) updateData.description = input.description;
-        if (input.status) updateData.status = input.status;
+        const { id, ...updateFields } = input;
+        const updateData: Record<string, string | undefined> = {};
+        if (updateFields.name !== undefined) updateData.name = updateFields.name;
+        if (updateFields.description !== undefined) updateData.description = updateFields.description;
+        if (updateFields.type !== undefined) updateData.type = updateFields.type;
+        if (updateFields.status !== undefined) updateData.status = updateFields.status;
 
-        await db.update(projects).set(updateData).where(eq(projects.id, input.id));
+        if (Object.keys(updateData).length > 0) {
+          await db.update(projects).set(updateData).where(eq(projects.id, id));
+        }
         return { success: true };
       }),
 
@@ -126,6 +134,7 @@ export const appRouter = router({
         const db = await getDb();
         if (!db) throw new Error("Database not available");
 
+        await db.delete(projectProgress).where(eq(projectProgress.projectId, input.id));
         await db.delete(projects).where(eq(projects.id, input.id));
         return { success: true };
       }),
@@ -135,6 +144,17 @@ export const appRouter = router({
    * Cutting Lists Router
    */
   cuttingLists: router({
+    listAll: protectedProcedure.query(async () => {
+      const lists = await getAllCuttingLists();
+      const allProjects = await getAllProjects();
+      const projectMap = new Map(allProjects.map(p => [p.id, p]));
+
+      return lists.map(list => ({
+        ...list,
+        projectName: projectMap.get(list.projectId)?.name ?? "Unknown",
+      }));
+    }),
+
     listByProject: protectedProcedure
       .input(z.object({ projectId: z.number() }))
       .query(async ({ input }) => {
@@ -244,12 +264,51 @@ export const appRouter = router({
         const machineId = typeof result === 'object' && 'insertId' in result ? result.insertId : (result as any)[0];
         return { id: machineId, ...newMachine };
       }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: z.number(),
+          name: z.string().min(1).optional(),
+          type: z.enum(["CNC1", "CNC2", "Beamsaw", "Edgebanding"]).optional(),
+          status: z.enum(["active", "inactive", "maintenance"]).optional(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const db = await getDb();
+        if (!db) throw new Error("Database not available");
+
+        const { id, ...updateFields } = input;
+        const updateData: Record<string, string | undefined> = {};
+        if (updateFields.name !== undefined) updateData.name = updateFields.name;
+        if (updateFields.type !== undefined) updateData.type = updateFields.type;
+        if (updateFields.status !== undefined) updateData.status = updateFields.status;
+
+        if (Object.keys(updateData).length > 0) {
+          await db.update(machines).set(updateData).where(eq(machines.id, id));
+        }
+        return { success: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input }) => {
+        const db = await getDb();
+        if (!db) throw new Error("Database not available");
+
+        await db.delete(machines).where(eq(machines.id, input.id));
+        return { success: true };
+      }),
   }),
 
   /**
    * Production Plans Router
    */
   productionPlans: router({
+    list: protectedProcedure.query(async () => {
+      return await getAllProductionPlans();
+    }),
+
     getByDate: protectedProcedure
       .input(z.object({ date: z.date() }))
       .query(async ({ input }) => {
@@ -275,8 +334,9 @@ export const appRouter = router({
 
             return {
               ...detail,
-              projectName: project?.name,
-              machineName: machine[0]?.name,
+              projectName: project?.name ?? "Unknown",
+              machineName: machine[0]?.name ?? "Unknown",
+              machineType: machine[0]?.type ?? "Unknown",
             };
           })
         );
@@ -290,7 +350,7 @@ export const appRouter = router({
             z.object({
               projectId: z.number(),
               machineId: z.number(),
-              targetSheets: z.number(),
+              targetSheets: z.number().min(1),
             })
           ),
         })
@@ -341,12 +401,27 @@ export const appRouter = router({
 
         return { success: true };
       }),
+
+    deletePlan: protectedProcedure
+      .input(z.object({ planId: z.number() }))
+      .mutation(async ({ input }) => {
+        const db = await getDb();
+        if (!db) throw new Error("Database not available");
+
+        await db.delete(productionPlanDetails).where(eq(productionPlanDetails.planId, input.planId));
+        await db.delete(productionPlans).where(eq(productionPlans.id, input.planId));
+        return { success: true };
+      }),
   }),
 
   /**
    * Actual Outputs Router
    */
   actualOutputs: router({
+    list: protectedProcedure.query(async () => {
+      return await getAllActualOutputs();
+    }),
+
     getByDate: protectedProcedure
       .input(z.object({ date: z.date() }))
       .query(async ({ input }) => {
@@ -371,8 +446,9 @@ export const appRouter = router({
 
             return {
               ...detail,
-              projectName: project?.name,
-              machineName: machine[0]?.name,
+              projectName: project?.name ?? "Unknown",
+              machineName: machine[0]?.name ?? "Unknown",
+              machineType: machine[0]?.type ?? "Unknown",
             };
           })
         );
@@ -484,8 +560,6 @@ export const appRouter = router({
         if (!db) return [];
 
         const allMachines = await getAllMachines();
-        const startDateStr = input.startDate.toISOString().split("T")[0];
-        const endDateStr = input.endDate.toISOString().split("T")[0];
 
         return Promise.all(
           allMachines.map(async (machine) => {
@@ -514,6 +588,155 @@ export const appRouter = router({
             };
           })
         );
+      }),
+
+    dailyReport: protectedProcedure
+      .input(z.object({ date: z.date() }))
+      .query(async ({ input }) => {
+        const plan = await getProductionPlanByDate(input.date);
+        const output = await getActualOutputByDate(input.date);
+
+        let planDetails: Array<{
+          id: number;
+          planId: number;
+          projectId: number;
+          machineId: number;
+          targetSheets: number;
+          projectName: string;
+          machineName: string;
+        }> = [];
+
+        let outputDetails: Array<{
+          id: number;
+          outputId: number;
+          projectId: number;
+          machineId: number;
+          actualSheets: number;
+          notes: string | null;
+          projectName: string;
+          machineName: string;
+        }> = [];
+
+        const db = await getDb();
+
+        if (plan && db) {
+          const details = await getProductionPlanDetails(plan.id);
+          planDetails = await Promise.all(
+            details.map(async (detail) => {
+              const project = await getProjectById(detail.projectId);
+              const machine = await db
+                .select()
+                .from(machines)
+                .where(eq(machines.id, detail.machineId))
+                .limit(1);
+
+              return {
+                id: detail.id,
+                planId: detail.planId,
+                projectId: detail.projectId,
+                machineId: detail.machineId,
+                targetSheets: detail.targetSheets,
+                projectName: project?.name ?? "Unknown",
+                machineName: machine[0]?.name ?? "Unknown",
+              };
+            })
+          );
+        }
+
+        if (output && db) {
+          const details = await getActualOutputDetailsByOutputId(output.id);
+          outputDetails = await Promise.all(
+            details.map(async (detail) => {
+              const project = await getProjectById(detail.projectId);
+              const machine = await db
+                .select()
+                .from(machines)
+                .where(eq(machines.id, detail.machineId))
+                .limit(1);
+
+              return {
+                id: detail.id,
+                outputId: detail.outputId,
+                projectId: detail.projectId,
+                machineId: detail.machineId,
+                actualSheets: detail.actualSheets,
+                notes: detail.notes,
+                projectName: project?.name ?? "Unknown",
+                machineName: machine[0]?.name ?? "Unknown",
+              };
+            })
+          );
+        }
+
+        // Build comparison data
+        const comparisonMap = new Map<string, {
+          projectId: number;
+          machineId: number;
+          projectName: string;
+          machineName: string;
+          targetSheets: number;
+          actualSheets: number;
+          variance: number;
+          achievement: number;
+        }>();
+
+        for (const pd of planDetails) {
+          const key = `${pd.projectId}-${pd.machineId}`;
+          comparisonMap.set(key, {
+            projectId: pd.projectId,
+            machineId: pd.machineId,
+            projectName: pd.projectName,
+            machineName: pd.machineName,
+            targetSheets: pd.targetSheets,
+            actualSheets: 0,
+            variance: -pd.targetSheets,
+            achievement: 0,
+          });
+        }
+
+        for (const od of outputDetails) {
+          const key = `${od.projectId}-${od.machineId}`;
+          const existing = comparisonMap.get(key);
+          if (existing) {
+            existing.actualSheets = od.actualSheets;
+            existing.variance = od.actualSheets - existing.targetSheets;
+            existing.achievement = existing.targetSheets > 0
+              ? Math.round((od.actualSheets / existing.targetSheets) * 100)
+              : 0;
+          } else {
+            comparisonMap.set(key, {
+              projectId: od.projectId,
+              machineId: od.machineId,
+              projectName: od.projectName,
+              machineName: od.machineName,
+              targetSheets: 0,
+              actualSheets: od.actualSheets,
+              variance: od.actualSheets,
+              achievement: 100,
+            });
+          }
+        }
+
+        const comparison = Array.from(comparisonMap.values());
+        const totalTarget = comparison.reduce((sum, c) => sum + c.targetSheets, 0);
+        const totalActual = comparison.reduce((sum, c) => sum + c.actualSheets, 0);
+
+        return {
+          date: input.date.toISOString().split("T")[0],
+          plan,
+          output,
+          planDetails,
+          outputDetails,
+          comparison,
+          summary: {
+            totalTarget,
+            totalActual,
+            overallAchievement: totalTarget > 0
+              ? Math.round((totalActual / totalTarget) * 100)
+              : 0,
+            variance: totalActual - totalTarget,
+          },
+        };
       }),
   }),
 });

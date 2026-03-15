@@ -27,15 +27,24 @@ import { toast } from "sonner";
 
 export default function Projects() {
   const [isOpen, setIsOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<{ id: number; name: string; description: string; type: "kitchen" | "wardrobe" | "loose_furniture"; status: "planning" | "in_progress" | "completed" | "on_hold" } | null>(null);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
     type: "kitchen" as "kitchen" | "wardrobe" | "loose_furniture",
   });
 
-  const { data: projects, isLoading, refetch } = trpc.projects.list.useQuery();
-  const createProject = trpc.projects.create.useMutation();
-  const deleteProject = trpc.projects.delete.useMutation();
+  const utils = trpc.useUtils();
+  const { data: projects, isLoading } = trpc.projects.list.useQuery();
+  const createProject = trpc.projects.create.useMutation({
+    onSuccess: () => { utils.projects.list.invalidate(); },
+  });
+  const updateProject = trpc.projects.update.useMutation({
+    onSuccess: () => { utils.projects.list.invalidate(); },
+  });
+  const deleteProject = trpc.projects.delete.useMutation({
+    onSuccess: () => { utils.projects.list.invalidate(); },
+  });
 
   const handleCreate = async () => {
     if (!formData.name) {
@@ -52,19 +61,44 @@ export default function Projects() {
       toast.success("Project created successfully");
       setFormData({ name: "", description: "", type: "kitchen" });
       setIsOpen(false);
-      refetch();
-    } catch (error) {
+    } catch {
       toast.error("Failed to create project");
     }
   };
 
+  const handleEdit = (project: { id: number; name: string; description: string | null; type: string; status: string }) => {
+    setEditingProject({
+      id: project.id,
+      name: project.name,
+      description: project.description || "",
+      type: project.type as "kitchen" | "wardrobe" | "loose_furniture",
+      status: project.status as "planning" | "in_progress" | "completed" | "on_hold",
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingProject) return;
+    try {
+      await updateProject.mutateAsync({
+        id: editingProject.id,
+        name: editingProject.name,
+        description: editingProject.description,
+        type: editingProject.type,
+        status: editingProject.status,
+      });
+      toast.success("Project updated successfully");
+      setEditingProject(null);
+    } catch {
+      toast.error("Failed to update project");
+    }
+  };
+
   const handleDelete = async (id: number) => {
-    if (confirm("Are you sure you want to delete this project?")) {
+    if (confirm("Are you sure you want to delete this project? This will also remove all related progress data.")) {
       try {
         await deleteProject.mutateAsync({ id });
         toast.success("Project deleted successfully");
-        refetch();
-      } catch (error) {
+      } catch {
         toast.error("Failed to delete project");
       }
     }
@@ -119,7 +153,7 @@ export default function Projects() {
               </div>
               <div>
                 <Label htmlFor="type">Project Type</Label>
-                <Select value={formData.type} onValueChange={(value: any) => setFormData({ ...formData, type: value })}>
+                <Select value={formData.type} onValueChange={(value: "kitchen" | "wardrobe" | "loose_furniture") => setFormData({ ...formData, type: value })}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -190,9 +224,7 @@ export default function Projects() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => {
-                              // TODO: Implement edit functionality
-                            }}
+                            onClick={() => handleEdit(project)}
                           >
                             <Edit2 size={16} />
                           </Button>
@@ -217,6 +249,66 @@ export default function Projects() {
           )}
         </CardContent>
       </Card>
+
+      {/* Edit Project Dialog */}
+      <Dialog open={!!editingProject} onOpenChange={(open) => { if (!open) setEditingProject(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Project</DialogTitle>
+          </DialogHeader>
+          {editingProject && (
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="edit-name">Project Name</Label>
+                <Input
+                  id="edit-name"
+                  value={editingProject.name}
+                  onChange={(e) => setEditingProject({ ...editingProject, name: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label htmlFor="edit-type">Project Type</Label>
+                <Select value={editingProject.type} onValueChange={(value: "kitchen" | "wardrobe" | "loose_furniture") => setEditingProject({ ...editingProject, type: value })}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="kitchen">Kitchen</SelectItem>
+                    <SelectItem value="wardrobe">Wardrobe</SelectItem>
+                    <SelectItem value="loose_furniture">Loose Furniture</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="edit-status">Status</Label>
+                <Select value={editingProject.status} onValueChange={(value: "planning" | "in_progress" | "completed" | "on_hold") => setEditingProject({ ...editingProject, status: value })}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="planning">Planning</SelectItem>
+                    <SelectItem value="in_progress">In Progress</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="on_hold">On Hold</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="edit-description">Description</Label>
+                <Textarea
+                  id="edit-description"
+                  value={editingProject.description}
+                  onChange={(e) => setEditingProject({ ...editingProject, description: e.target.value })}
+                />
+              </div>
+              <Button onClick={handleSaveEdit} disabled={updateProject.isPending} className="w-full">
+                {updateProject.isPending ? <Loader2 className="animate-spin mr-2" size={20} /> : null}
+                Save Changes
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

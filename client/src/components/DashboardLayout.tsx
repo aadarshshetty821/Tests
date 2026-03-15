@@ -27,7 +27,7 @@ import { useLocation } from "wouter";
 import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
 import { Button } from "./ui/button";
 
-import { BarChart3, FileText, Zap, Package } from "lucide-react";
+import { BarChart3, FileText, Zap, Package, Cog, ClipboardList } from "lucide-react";
 
 const menuItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/" },
@@ -35,6 +35,8 @@ const menuItems = [
   { icon: FileText, label: "Cutting Lists", path: "/cutting-lists" },
   { icon: Zap, label: "Production Planning", path: "/production-planning" },
   { icon: BarChart3, label: "Actual Output", path: "/actual-output" },
+  { icon: ClipboardList, label: "Daily Report", path: "/daily-report" },
+  { icon: Cog, label: "Machines", path: "/machines" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";

@@ -180,4 +180,29 @@ export async function getProjectProgressByProjectId(projectId: number) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+/**
+ * All cutting lists across projects
+ */
+export async function getAllCuttingLists() {
+  const db = await getDb();
+  if (!db) return [];
+  return await db.select().from(cuttingLists);
+}
+
+/**
+ * All production plans
+ */
+export async function getAllProductionPlans() {
+  const db = await getDb();
+  if (!db) return [];
+  return await db.select().from(productionPlans);
+}
+
+/**
+ * All actual outputs
+ */
+export async function getAllActualOutputs() {
+  const db = await getDb();
+  if (!db) return [];
+  return await db.select().from(actualOutputs);
+}
